@@ -888,3 +888,160 @@ module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 4 : i32, ttg.targ
     tt.return
   }
 }
+
+// -----
+//CHECK-LABEL: pingpong_medium_load_iter
+//CHECK: ttg.local_load
+//CHECK: ttg.local_load
+//CHECK: rocdl.sched.barrier
+//CHECK: tt.load
+//CHECK: rocdl.sched.barrier
+//CHECK: ttg.local_load
+//CHECK: ttg.local_load
+//CHECK: rocdl.sched.barrier
+//CHECK: tt.load
+//CHECK: rocdl.s.barrier
+//CHECK: rocdl.sched.barrier
+//CHECK: rocdl.s.setprio 1
+//CHECK: tt.dot
+//CHECK: rocdl.s.setprio 0
+//CHECK: gpu.barrier
+//CHECK: rocdl.sched.barrier
+//CHECK: ttg.local_store
+//CHECK: ttg.local_store
+//CHECK: gpu.barrier
+//CHECK: rocdl.sched.barrier
+//CHECK: rocdl.s.setprio 1
+//CHECK: tt.dot
+//CHECK: rocdl.s.setprio 0
+//CHECK: gpu.barrier
+//CHECK: rocdl.sched.barrier
+
+#blocked = #ttg.blocked<{sizePerThread = [1, 8], threadsPerWarp = [4, 8], warpsPerCTA = [8, 1], order = [1, 0]}>
+#blocked1 = #ttg.blocked<{sizePerThread = [1, 8], threadsPerWarp = [2, 16], warpsPerCTA = [8, 1], order = [1, 0]}>
+#mma = #ttg.amd_mfma<{versionMajor = 2, versionMinor = 0, warpsPerCTA = [4, 2], instrShape = [32, 32], isTransposed = true}>
+#shared = #ttg.swizzled_shared<{vec = 4, perPhase = 1, maxPhase = 16, order = [1, 0]}>
+#shared1 = #ttg.swizzled_shared<{vec = 1, perPhase = 1, maxPhase = 1, order = [1, 0]}>
+#smem = #ttg.shared_memory
+module attributes {"ttg.num-ctas" = 1 : i32, "ttg.num-warps" = 8 : i32, ttg.target = "hip:gfx90a", "ttg.threads-per-warp" = 32 : i32} {
+  tt.func @pingpong_medium_load_iter(%arg0: !tt.ptr<f16> {tt.divisibility = 16 : i32}, %arg1: !tt.ptr<f16> {tt.divisibility = 16 : i32}, %arg2: !tt.ptr<f16> {tt.divisibility = 16 : i32}) {
+    %cst = arith.constant dense<0.000000e+00> : tensor<256x128xf32, #mma>
+    %c64_i32 = arith.constant 64 : i32
+    %c8_i32 = arith.constant 8 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c256_i32 = arith.constant 256 : i32
+    %c0_i32 = arith.constant 0 : i32
+    %c128_i32 = arith.constant 128 : i32
+    %c0_i64 = arith.constant 0 : i64
+    %c64_i64 = arith.constant 64 : i64
+    %c192_i32 = arith.constant 192 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %cst_0 = arith.constant dense<256> : tensor<256x1xi64, #blocked>
+    %cst_1 = arith.constant dense<1024> : tensor<64x1xi64, #blocked1>
+    %cst_2 = arith.constant dense<1024> : tensor<256x1xi64, #mma>
+    %0 = tt.get_program_id x : i32
+    %1 = arith.divsi %0, %c64_i32 : i32
+    %2 = arith.muli %1, %c8_i32 : i32
+    %3 = arith.subi %c4_i32, %2 : i32
+    %4 = arith.cmpi slt, %3, %c8_i32 : i32
+    %5 = arith.select %4, %3, %c8_i32 : i32
+    %6 = arith.remsi %0, %5 : i32
+    %7 = arith.addi %2, %6 : i32
+    %8 = arith.remsi %0, %c64_i32 : i32
+    %9 = arith.divsi %8, %5 : i32
+    %10 = arith.muli %7, %c256_i32 : i32
+    %11 = arith.extsi %10 : i32 to i64
+    %12 = arith.muli %9, %c128_i32 : i32
+    %13 = arith.extsi %12 : i32 to i64
+    %14 = tt.splat %arg0 : !tt.ptr<f16> -> tensor<256x64x!tt.ptr<f16>, #blocked>
+    %15 = tt.splat %11 : i64 -> tensor<256xi64, #ttg.slice<{dim = 1, parent = #blocked}>>
+    %16 = tt.make_range {end = 256 : i32, start = 0 : i32} : tensor<256xi32, #ttg.slice<{dim = 1, parent = #blocked}>>
+    %17 = arith.extsi %16 : tensor<256xi32, #ttg.slice<{dim = 1, parent = #blocked}>> to tensor<256xi64, #ttg.slice<{dim = 1, parent = #blocked}>>
+    %18 = arith.addi %15, %17 : tensor<256xi64, #ttg.slice<{dim = 1, parent = #blocked}>>
+    %19 = tt.expand_dims %18 {axis = 1 : i32} : tensor<256xi64, #ttg.slice<{dim = 1, parent = #blocked}>> -> tensor<256x1xi64, #blocked>
+    %20 = arith.muli %19, %cst_0 : tensor<256x1xi64, #blocked>
+    %21 = tt.broadcast %20 : tensor<256x1xi64, #blocked> -> tensor<256x64xi64, #blocked>
+    %22 = tt.make_range {end = 64 : i32, start = 0 : i32} : tensor<64xi32, #ttg.slice<{dim = 0, parent = #blocked}>>
+    %23 = tt.make_range {end = 64 : i32, start = 0 : i32} : tensor<64xi32, #ttg.slice<{dim = 1, parent = #blocked1}>>
+    %24 = arith.extsi %22 : tensor<64xi32, #ttg.slice<{dim = 0, parent = #blocked}>> to tensor<64xi64, #ttg.slice<{dim = 0, parent = #blocked}>>
+    %25 = arith.extsi %23 : tensor<64xi32, #ttg.slice<{dim = 1, parent = #blocked1}>> to tensor<64xi64, #ttg.slice<{dim = 1, parent = #blocked1}>>
+    %26 = tt.splat %arg1 : !tt.ptr<f16> -> tensor<64x128x!tt.ptr<f16>, #blocked1>
+    %27 = tt.splat %13 : i64 -> tensor<128xi64, #ttg.slice<{dim = 0, parent = #blocked1}>>
+    %28 = tt.make_range {end = 128 : i32, start = 0 : i32} : tensor<128xi32, #ttg.slice<{dim = 0, parent = #blocked1}>>
+    %29 = arith.extsi %28 : tensor<128xi32, #ttg.slice<{dim = 0, parent = #blocked1}>> to tensor<128xi64, #ttg.slice<{dim = 0, parent = #blocked1}>>
+    %30 = arith.addi %27, %29 : tensor<128xi64, #ttg.slice<{dim = 0, parent = #blocked1}>>
+    %31 = tt.expand_dims %30 {axis = 0 : i32} : tensor<128xi64, #ttg.slice<{dim = 0, parent = #blocked1}>> -> tensor<1x128xi64, #blocked1>
+    %32 = tt.broadcast %31 : tensor<1x128xi64, #blocked1> -> tensor<64x128xi64, #blocked1>
+    %33 = ttg.local_alloc  : () -> !ttg.memdesc<1x256x64xf16, #shared, #smem, mutable>
+    %34 = ttg.local_alloc  : () -> !ttg.memdesc<1x64x128xf16, #shared1, #smem, mutable>
+    %35 = tt.expand_dims %24 {axis = 0 : i32} : tensor<64xi64, #ttg.slice<{dim = 0, parent = #blocked}>> -> tensor<1x64xi64, #blocked>
+    %36 = tt.broadcast %35 : tensor<1x64xi64, #blocked> -> tensor<256x64xi64, #blocked>
+    %37 = arith.addi %21, %36 : tensor<256x64xi64, #blocked>
+    %38 = tt.addptr %14, %37 : tensor<256x64x!tt.ptr<f16>, #blocked>, tensor<256x64xi64, #blocked>
+    %39 = tt.load %38 : tensor<256x64x!tt.ptr<f16>, #blocked>
+    %40 = tt.expand_dims %25 {axis = 1 : i32} : tensor<64xi64, #ttg.slice<{dim = 1, parent = #blocked1}>> -> tensor<64x1xi64, #blocked1>
+    %41 = arith.muli %40, %cst_1 : tensor<64x1xi64, #blocked1>
+    %42 = tt.broadcast %41 : tensor<64x1xi64, #blocked1> -> tensor<64x128xi64, #blocked1>
+    %43 = arith.addi %42, %32 : tensor<64x128xi64, #blocked1>
+    %44 = tt.addptr %26, %43 : tensor<64x128x!tt.ptr<f16>, #blocked1>, tensor<64x128xi64, #blocked1>
+    %45 = tt.load %44 : tensor<64x128x!tt.ptr<f16>, #blocked1>
+    %46 = ttg.memdesc_subview %33[%c0_i32, %c0_i32, %c0_i32] : !ttg.memdesc<1x256x64xf16, #shared, #smem, mutable> -> !ttg.memdesc<256x64xf16, #shared, #smem, mutable>
+    ttg.local_store %39, %46 {OpIdx = #amdgpu.OpIdx<0>} : tensor<256x64xf16, #blocked> -> !ttg.memdesc<256x64xf16, #shared, #smem, mutable>
+    %47 = ttg.memdesc_subview %34[%c0_i32, %c0_i32, %c0_i32] : !ttg.memdesc<1x64x128xf16, #shared1, #smem, mutable> -> !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>
+    ttg.local_store %45, %47 {OpIdx = #amdgpu.OpIdx<1>} : tensor<64x128xf16, #blocked1> -> !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>
+    %48:6 = scf.for %arg3 = %c0_i32 to %c192_i32 step %c64_i32 iter_args(%arg4 = %c0_i64, %arg5 = %c0_i64, %arg6 = %cst, %arg7 = %c0_i32, %arg8 = %46, %arg9 = %47) -> (i64, i64, tensor<256x128xf32, #mma>, i32, !ttg.memdesc<256x64xf16, #shared, #smem, mutable>, !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>)  : i32 {
+      %69 = arith.addi %arg4, %c64_i64 : i64
+      %70 = arith.addi %arg5, %c64_i64 : i64
+      %71 = tt.splat %69 : i64 -> tensor<64xi64, #ttg.slice<{dim = 0, parent = #blocked}>>
+      %72 = arith.addi %71, %24 : tensor<64xi64, #ttg.slice<{dim = 0, parent = #blocked}>>
+      %73 = tt.expand_dims %72 {axis = 0 : i32} : tensor<64xi64, #ttg.slice<{dim = 0, parent = #blocked}>> -> tensor<1x64xi64, #blocked>
+      %74 = tt.broadcast %73 : tensor<1x64xi64, #blocked> -> tensor<256x64xi64, #blocked>
+      %75 = arith.addi %21, %74 : tensor<256x64xi64, #blocked>
+      %76 = tt.addptr %14, %75 : tensor<256x64x!tt.ptr<f16>, #blocked>, tensor<256x64xi64, #blocked>
+      %77 = tt.load %76 {OpIdx = #amdgpu.OpIdx<0>} : tensor<256x64x!tt.ptr<f16>, #blocked>
+      %78 = ttg.local_load %arg8 : !ttg.memdesc<256x64xf16, #shared, #smem, mutable> -> tensor<256x64xf16, #ttg.dot_op<{opIdx = 0, parent = #mma, kWidth = 4}>>
+      %79 = tt.splat %70 : i64 -> tensor<64xi64, #ttg.slice<{dim = 1, parent = #blocked1}>>
+      %80 = arith.addi %79, %25 : tensor<64xi64, #ttg.slice<{dim = 1, parent = #blocked1}>>
+      %81 = tt.expand_dims %80 {axis = 1 : i32} : tensor<64xi64, #ttg.slice<{dim = 1, parent = #blocked1}>> -> tensor<64x1xi64, #blocked1>
+      %82 = arith.muli %81, %cst_1 : tensor<64x1xi64, #blocked1>
+      %83 = tt.broadcast %82 : tensor<64x1xi64, #blocked1> -> tensor<64x128xi64, #blocked1>
+      %84 = arith.addi %83, %32 : tensor<64x128xi64, #blocked1>
+      %85 = tt.addptr %26, %84 : tensor<64x128x!tt.ptr<f16>, #blocked1>, tensor<64x128xi64, #blocked1>
+      %86 = tt.load %85 {OpIdx = #amdgpu.OpIdx<1>} : tensor<64x128x!tt.ptr<f16>, #blocked1>
+      %87 = ttg.local_load %arg9 : !ttg.memdesc<64x128xf16, #shared1, #smem, mutable> -> tensor<64x128xf16, #ttg.dot_op<{opIdx = 1, parent = #mma, kWidth = 4}>>
+      %88 = tt.dot %78, %87, %arg6, inputPrecision = tf32 : tensor<256x64xf16, #ttg.dot_op<{opIdx = 0, parent = #mma, kWidth = 4}>> * tensor<64x128xf16, #ttg.dot_op<{opIdx = 1, parent = #mma, kWidth = 4}>> -> tensor<256x128xf32, #mma>
+      %89 = arith.addi %arg7, %c1_i32 : i32
+      %90 = arith.cmpi slt, %89, %c1_i32 : i32
+      %91 = arith.select %90, %89, %c0_i32 : i32
+      %92 = ttg.memdesc_subview %33[%91, %c0_i32, %c0_i32] : !ttg.memdesc<1x256x64xf16, #shared, #smem, mutable> -> !ttg.memdesc<256x64xf16, #shared, #smem, mutable>
+      ttg.local_store %77, %92 {OpIdx = #amdgpu.OpIdx<0>} : tensor<256x64xf16, #blocked> -> !ttg.memdesc<256x64xf16, #shared, #smem, mutable>
+      %93 = ttg.memdesc_subview %34[%91, %c0_i32, %c0_i32] : !ttg.memdesc<1x64x128xf16, #shared1, #smem, mutable> -> !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>
+      ttg.local_store %86, %93 {OpIdx = #amdgpu.OpIdx<1>} : tensor<64x128xf16, #blocked1> -> !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>
+      scf.yield %69, %70, %88, %91, %92, %93 : i64, i64, tensor<256x128xf32, #mma>, i32, !ttg.memdesc<256x64xf16, #shared, #smem, mutable>, !ttg.memdesc<64x128xf16, #shared1, #smem, mutable>
+    }
+    %49 = ttg.local_load %48#4 : !ttg.memdesc<256x64xf16, #shared, #smem, mutable> -> tensor<256x64xf16, #ttg.dot_op<{opIdx = 0, parent = #mma, kWidth = 4}>>
+    %50 = ttg.local_load %48#5 : !ttg.memdesc<64x128xf16, #shared1, #smem, mutable> -> tensor<64x128xf16, #ttg.dot_op<{opIdx = 1, parent = #mma, kWidth = 4}>>
+    %51 = tt.dot %49, %50, %48#2, inputPrecision = tf32 : tensor<256x64xf16, #ttg.dot_op<{opIdx = 0, parent = #mma, kWidth = 4}>> * tensor<64x128xf16, #ttg.dot_op<{opIdx = 1, parent = #mma, kWidth = 4}>> -> tensor<256x128xf32, #mma>
+    ttg.local_dealloc %33 : !ttg.memdesc<1x256x64xf16, #shared, #smem, mutable>
+    ttg.local_dealloc %34 : !ttg.memdesc<1x64x128xf16, #shared1, #smem, mutable>
+    %52 = arith.truncf %51 : tensor<256x128xf32, #mma> to tensor<256x128xf16, #mma>
+    %53 = tt.splat %arg2 : !tt.ptr<f16> -> tensor<256x128x!tt.ptr<f16>, #mma>
+    %54 = tt.splat %11 : i64 -> tensor<256xi64, #ttg.slice<{dim = 1, parent = #mma}>>
+    %55 = tt.make_range {end = 256 : i32, start = 0 : i32} : tensor<256xi32, #ttg.slice<{dim = 1, parent = #mma}>>
+    %56 = arith.extsi %55 : tensor<256xi32, #ttg.slice<{dim = 1, parent = #mma}>> to tensor<256xi64, #ttg.slice<{dim = 1, parent = #mma}>>
+    %57 = arith.addi %54, %56 : tensor<256xi64, #ttg.slice<{dim = 1, parent = #mma}>>
+    %58 = tt.expand_dims %57 {axis = 1 : i32} : tensor<256xi64, #ttg.slice<{dim = 1, parent = #mma}>> -> tensor<256x1xi64, #mma>
+    %59 = arith.muli %58, %cst_2 : tensor<256x1xi64, #mma>
+    %60 = tt.broadcast %59 : tensor<256x1xi64, #mma> -> tensor<256x128xi64, #mma>
+    %61 = tt.splat %13 : i64 -> tensor<128xi64, #ttg.slice<{dim = 0, parent = #mma}>>
+    %62 = tt.make_range {end = 128 : i32, start = 0 : i32} : tensor<128xi32, #ttg.slice<{dim = 0, parent = #mma}>>
+    %63 = arith.extsi %62 : tensor<128xi32, #ttg.slice<{dim = 0, parent = #mma}>> to tensor<128xi64, #ttg.slice<{dim = 0, parent = #mma}>>
+    %64 = arith.addi %61, %63 : tensor<128xi64, #ttg.slice<{dim = 0, parent = #mma}>>
+    %65 = tt.expand_dims %64 {axis = 0 : i32} : tensor<128xi64, #ttg.slice<{dim = 0, parent = #mma}>> -> tensor<1x128xi64, #mma>
+    %66 = tt.broadcast %65 : tensor<1x128xi64, #mma> -> tensor<256x128xi64, #mma>
+    %67 = arith.addi %60, %66 : tensor<256x128xi64, #mma>
+    %68 = tt.addptr %53, %67 : tensor<256x128x!tt.ptr<f16>, #mma>, tensor<256x128xi64, #mma>
+    tt.store %68, %52 : tensor<256x128x!tt.ptr<f16>, #mma>
+    tt.return
+  }
+}
